@@ -1,0 +1,345 @@
+"""청년일자리 Open API에서 진행 중 공고를 받아 site/data.json 으로 저장합니다.
+
+GEMINI_KEY 가 있으면 새 공고를 Gemini로 정리해 함께 저장합니다(없으면 건너뜀).
+환경변수 ALIO_KEY 에 청년일자리 사이트에서 받은 인증키를 "받은 그대로" 넣으세요.
+(풀어서 넣으면 동작하지 않습니다)
+
+    ALIO_KEY=... python scripts/collect.py
+"""
+import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timezone, timedelta
+
+API = "https://opendata.alio.go.kr/new/v1/recruit/list.do"
+OUT = os.path.join(os.path.dirname(__file__), "..", "site", "data.json")
+KST = timezone(timedelta(hours=9))
+
+# 게시판에 올릴 직무 분야 (NCS 이름에 이 글자가 하나라도 있으면 포함)
+KEEP = re.compile(r"기계|전기|정보통신|환경\.에너지|건설|경영\.회계")
+
+TAGS = [
+    ("보훈", r"취업지원대상|국가유공|보훈"), ("장애인", r"장애"),
+    ("저소득", r"저소득|기초생활|수급자|한부모|차상위|취약계층"), ("북한이탈", r"북한이탈"),
+    ("다문화", r"다문화"), ("자립준비청년", r"자립"), ("지역인재", r"지역인재|이전지역|지역주민"),
+    ("자격증", r"자격"), ("한국사", r"한국사"), ("경력", r"경력|경험자"), ("고졸", r"고졸|특성화|마이스터"),
+]
+CERT = re.compile(r"[가-힣A-Za-z0-9·]{2,12}(?:기능사|산업기사|기사|기능장|기술사|복지사 ?\d급|관리사|중개사)")
+HIRE = {"청년인턴(체험형)": "체험형 인턴", "청년인턴(채용형)": "채용형 인턴"}
+
+
+def clean(s):
+    return re.sub(r"\s+", " ", (s or "")).replace("「", "").replace("」", "").strip()
+
+
+def fetch_page(key, page):
+    q = urllib.parse.urlencode({"serviceKey": key, "pageNo": page, "numOfRows": 100,
+                                "ongoingYn": "Y", "resultType": "json"})
+    req = urllib.request.Request(f"{API}?{q}", method="POST",
+                                 headers={"User-Agent": "jobboard-collector/1.0"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # 네트워크 오류는 두 번 더 시도
+            if attempt == 2:
+                raise
+            time.sleep(3)
+
+
+def gajeom(x):
+    pc, pn = clean(x.get("prefCondCn")), clean(x.get("prefCn"))
+    allt = pc + " " + pn
+    if re.search(r"우대사항 없음|해당 ?없음", pc) and len(pn) < 15:
+        return [], [], []
+    tags = [n for n, r in TAGS if re.search(r, allt)]
+    certs = []
+    for c in CERT.findall(allt):
+        if not re.match(r"^(국가|관련|해당|직무)", c) and c not in certs:
+            certs.append(c)
+    pts = []
+    for s in re.split(r"(?<=[.)])\s|[-○□※o]\s", pn):
+        s = re.sub(r"^[-○□※o·ㆍ\s]+", "", s.strip())
+        if re.search(r"\d+ ?(%|점)", s):
+            s = s[:90]
+            if s not in pts:
+                pts.append(s)
+        if len(pts) == 2:
+            break
+    return tags, certs[:4], pts
+
+
+# 학생들이 많이 따는 자격증 (공고 글에서 이름과 옆의 점수를 찾음)
+CERT_WATCH = [
+    ("한국사", r"한국사(?:능력검정(?:시험)?)?\s*(?:\(?심화\)?)?\s*\d?\s*급?\s*(?:이상)?"),
+    ("컴퓨터활용능력", r"컴퓨터활용능력\s*\d?\s*급?|컴활\s*\d\s*급"),
+    ("TOEIC Speaking", r"(?:TOEIC|토익)\s*(?:Speaking|스피킹)\s*(?:Lv\.?\s*\d|IM\d?|IH|AL|레벨\s*\d)?\s*(?:이상)?"),
+    ("TOEIC", r"(?:TOEIC|토익)(?!\s*(?:Speaking|스피킹))\s*\d{0,3}\s*점?\s*(?:이상)?"),
+    ("자격증", r"[가-힣]{2,14}(?:기능사|산업기사|기능장|기술사|기사)"),
+]
+PTS = re.compile(r"(\d+(?:\.\d+)?)\s*(%|점)")
+
+
+def cert_points(text):
+    found = []
+    for _, rx in CERT_WATCH:
+        for m in re.finditer(rx, text):
+            name = m.group(0).strip()
+            if len(name) < 3 or re.match(r"^(국가|관련|해당|직무|분야)", name):
+                continue
+            near = PTS.search(text[m.end():m.end() + 45])
+            pts = (near.group(1) + near.group(2)) if near else ""
+            if not any(f["name"] == name for f in found):
+                found.append({"name": name, "pts": pts})
+    return found[:12]
+
+
+def to_item(x):
+    regions = [r for r in (x.get("workRgnNmLst") or "").split(",") if r]
+    tags, certs, pts = gajeom(x)
+    return {
+        "id": x["recrutPblntSn"], "org": x.get("instNm", ""), "code": x.get("pblntInstCd", ""),
+        "title": clean(x.get("recrutPbancTtl"))[:90],
+        "start": x.get("pbancBgngYmd", ""), "end": x.get("pbancEndYmd", ""),
+        "edu": x.get("acbgCondNmLst") or "", "hire": ",".join(HIRE.get(h, h) for h in (x.get("hireTypeNmLst") or "").split(",") if h),
+        "ncs": x.get("ncsCdNmLst") or "", "region": "전국" if len(regions) > 4 else ",".join(regions),
+        "kind": x.get("recrutSeNm") or "", "n": x.get("recrutNope") or 0,
+        "url": clean(x.get("srcUrl"))[:200], "replace": x.get("replmprYn") == "Y",
+        "gTags": tags, "certs": certs, "pts": pts,
+        "cp": cert_points(clean(x.get("prefCn")) + " " + clean(x.get("aplyQlfcCn"))),
+        "_raw": {k: clean(x.get(k))[:1500] for k in
+                 ("aplyQlfcCn", "prefCondCn", "prefCn", "scrnprcdrMthdExpln", "disqlfcRsn")},
+    }
+
+
+# ---------------- 첨부 공고문(HWP/HWPX/PDF) 읽기 ----------------
+DETAIL = "https://opendata.alio.go.kr/new/v1/recruit/detail.do"
+EXT_CTRL = set(range(1, 10)) | {11, 12} | set(range(14, 24))
+
+
+def hwp_text(data):
+    """HWP 5.x 본문 글자만 뽑기 (olefile 필요)"""
+    import io, olefile, struct, zlib
+    ole = olefile.OleFileIO(io.BytesIO(data))
+    compressed = bool(ole.openstream("FileHeader").read()[36] & 1)
+    out = []
+    secs = sorted([e for e in ole.listdir() if e[0] == "BodyText"], key=lambda e: int(e[1][7:] or 0))
+    for e in secs:
+        raw = ole.openstream(e).read()
+        if compressed:
+            raw = zlib.decompress(raw, -15)
+        i = 0
+        while i + 4 <= len(raw):
+            h = struct.unpack_from("<I", raw, i)[0]; i += 4
+            tag, size = h & 0x3FF, (h >> 20) & 0xFFF
+            if size == 0xFFF:
+                size = struct.unpack_from("<I", raw, i)[0]; i += 4
+            if tag == 67:  # HWPTAG_PARA_TEXT
+                w = struct.unpack_from(f"<{size // 2}H", raw, i)
+                j, line = 0, []
+                while j < len(w):
+                    c = w[j]
+                    if c in EXT_CTRL:
+                        j += 8; continue
+                    if c in (10, 13):
+                        line.append("\n")
+                    elif c >= 32:
+                        line.append(chr(c))
+                    j += 1
+                out.append("".join(line))
+            i += size
+    return "\n".join(out)
+
+
+def hwpx_text(data):
+    import io, zipfile
+    z = zipfile.ZipFile(io.BytesIO(data))
+    parts = sorted(n for n in z.namelist() if re.match(r"Contents/section\d+\.xml", n))
+    txt = []
+    for n in parts:
+        x = z.read(n).decode("utf-8", "ignore")
+        x = re.sub(r"</hp:p>", "\n", x)
+        txt.append(re.sub(r"<[^>]+>", "", x))
+    return "\n".join(txt)
+
+
+def notice_doc(key, sn):
+    """공고문(첨부 유형 A) 한 개를 받아 (글자, PDF바이트) 로 돌려줌. 실패하면 ("", None)"""
+    try:
+        q = urllib.parse.urlencode({"serviceKey": key, "sn": sn, "resultType": "json"})
+        with urllib.request.urlopen(urllib.request.Request(f"{DETAIL}?{q}", method="POST"), timeout=30) as r:
+            files = (json.loads(r.read().decode("utf-8")).get("result") or {}).get("files") or []
+        files = [f.get("file", f) for f in files]
+        f = next((f for f in files if f.get("atchFileType") == "A"), None) or (files[0] if files else None)
+        if not f or not f.get("url"):
+            return "", None
+        name = (f.get("atchFileNm") or "").lower()
+        with urllib.request.urlopen(f["url"], timeout=60) as r:
+            data = r.read(15_000_000)
+        if name.endswith(".pdf"):
+            return "", data
+        if name.endswith(".hwpx"):
+            return hwpx_text(data)[:40000], None
+        if name.endswith(".hwp"):
+            try:
+                t = hwp_text(data)
+            except Exception as e:
+                print(f"HWP 본문 읽기 실패, 미리보기 글자로 대신 ({sn}): {e}")
+                t = ""
+            if len(t) < 200:  # 본문을 못 읽으면 HWP 안의 미리보기 글자(앞부분)라도 사용
+                import io, olefile
+                ole = olefile.OleFileIO(io.BytesIO(data))
+                if ole.exists("PrvText"):
+                    t = ole.openstream("PrvText").read().decode("utf-16-le", "ignore")
+            return t[:40000], None
+    except Exception as e:
+        print(f"공고문 읽기 실패 ({sn}): {e}")
+    return "", None
+
+
+# ---------------- Gemini로 공고 정리 (GEMINI_KEY가 있을 때만) ----------------
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+MAX_AI = int(os.environ.get("MAX_AI", "40"))      # 한 번 실행에 새로 정리할 최대 공고 수
+AI_GAP = float(os.environ.get("AI_GAP", "6"))     # 호출 간격(초). 무료 한도에 맞춰 천천히
+AI_KEYS = ("one", "qual", "more", "docs", "steps", "check")
+
+PROMPT = """너는 특성화고 취업지원부 선생님이야. 아래 공공기관 채용공고를 고등학생이 바로 이해하도록 정리해.
+규칙: 공고에 적힌 내용만 쓰고 추측하지 마. 합격 가능성, 커트라인, "안정권" 같은 판단은 절대 하지 마.
+공고에 없는 내용은 "공고문 확인 필요"라고 써. 각 항목은 짧은 한 줄, 목록은 4개 이하.
+특히 자격증 가점표를 꼼꼼히 찾아. 한국사능력검정시험, 컴퓨터활용능력 1·2급, TOEIC, TOEIC Speaking,
+전기·신재생에너지발전설비(태양광)·설비보전·승강기·철도전기신호·반도체장비유지보수 기능사,
+전기·전기공사·전자·생산자동화 산업기사 등 공고에 적힌 자격증마다 몇 점(%)인지, 어느 전형에 주는지 적어.
+"기능사 이상", "상위 자격 인정", "가장 높은 1개만 인정", "자격증 가점 합계 최대 N점" 같은 규칙도 적어.
+공고문에 자격증 가점이 없으면 certs는 빈 목록.
+필수 자격요건(없으면 지원 불가인 조건: 필수 자격증, 면허, 거주지, 연령, 경력 등)은 req에 따로 적어.
+JSON으로만 답해: {"one":"한 줄 요약","req":["필수 자격요건"],"qual":["지원 자격 핵심"],"more":["서류 가점·우대 받는 조건과 정도"],"docs":["준비할 서류"],"steps":["전형 단계 순서"],"check":["꼭 확인할 점"],
+"certs":[{"name":"자격증 이름(등급·점수 기준 포함, 예: 한국사능력검정시험 3급 이상)","pts":"가점(예: 서류 3점, 만점의 5%)","note":"인정 조건(예: 기능사 이상 인정)"}],
+"certMax":"자격증 가점 최대치(공고에 있으면, 없으면 빈 문자열)","certRule":"중복·상위 자격 인정 규칙(있으면)"}
+공고:
+"""
+
+
+def load_prev():
+    """이전에 정리해 둔 결과를 다시 써서 같은 공고를 두 번 정리하지 않음"""
+    prev = {}
+    url = os.environ.get("SITE_URL", "").strip()
+    try:
+        if url:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                old = json.loads(r.read().decode("utf-8"))
+        else:
+            with open(OUT, encoding="utf-8") as f:
+                old = json.load(f)
+        for it in old.get("items", []):
+            if it.get("ai"):
+                prev[it["id"]] = it["ai"]
+    except Exception as e:
+        print(f"이전 정리 결과를 못 불러옴(처음이면 정상): {e}")
+    return prev
+
+
+def gemini(key, item, doc_text="", pdf=None):
+    info = {"기관": item["org"], "제목": item["title"], "접수": f'{item["start"]}~{item["end"]}',
+            "학력": item["edu"], "고용형태": item["hire"], "직무분야": item["ncs"], "근무지": item["region"],
+            "채용구분": item["kind"], "인원": item["n"], **item["_raw"]}
+    if doc_text:
+        info["첨부 공고문"] = doc_text
+    parts = [{"text": PROMPT + json.dumps(info, ensure_ascii=False)}]
+    if pdf:
+        import base64
+        parts.append({"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(pdf).decode()}})
+    body = {"contents": [{"parts": parts}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
+    req = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
+        data=json.dumps(body).encode("utf-8"), method="POST",
+        headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        j = json.loads(r.read().decode("utf-8"))
+    t = j["candidates"][0]["content"]["parts"][0]["text"]
+    m = re.search(r"\{[\s\S]*\}", t)
+    a = json.loads(m.group(0) if m else t)
+    out = {"one": str(a.get("one", ""))[:120]}
+    for k in AI_KEYS[1:]:
+        v = a.get(k) or []
+        out[k] = [str(x)[:120] for x in (v if isinstance(v, list) else [v])][:4]
+    out["certs"] = [{"name": str(c.get("name", ""))[:60], "pts": str(c.get("pts", ""))[:60], "note": str(c.get("note", ""))[:80]}
+                    for c in (a.get("certs") or []) if isinstance(c, dict) and c.get("name")][:12]
+    out["req"] = [str(x)[:120] for x in (a.get("req") or [])][:5]
+    out["certMax"] = str(a.get("certMax") or "")[:80]
+    out["certRule"] = str(a.get("certRule") or "")[:120]
+    out["v"] = 2
+    return out
+
+
+def add_ai(items):
+    key = os.environ.get("GEMINI_KEY", "").strip()
+    prev = load_prev()
+    done = new = 0
+    for it in items:
+        if it["id"] in prev and prev[it["id"]].get("v") == 2:
+            it["ai"] = prev[it["id"]]
+            done += 1
+    if not key:
+        print("GEMINI_KEY가 없어 새 공고 AI 정리는 건너뜀")
+        return
+    todo = sorted([it for it in items if "ai" not in it], key=lambda it: it["end"])[:MAX_AI]
+    for it in todo:   # 마감 가까운 공고부터
+        try:
+            txt, pdf = notice_doc(os.environ.get("ALIO_KEY", "").strip(), it["id"])
+            it["ai"] = gemini(key, it, txt, pdf)
+            new += 1
+        except urllib.error.HTTPError as e:
+            print(f"Gemini 오류 {e.code} ({it['id']}): {e.read()[:200]!r}")
+            if e.code in (401, 403, 404):
+                break               # 키나 모델 이름 문제면 더 시도하지 않음
+            if e.code == 429:
+                time.sleep(30)
+        except Exception as e:
+            print(f"정리 실패 ({it['id']}): {e}")
+        time.sleep(AI_GAP)
+    left = sum(1 for it in items if "ai" not in it)
+    print(f"AI 정리: 재사용 {done}건, 새로 {new}건, 남은 {left}건(다음 실행 때 이어서)")
+
+
+def main():
+    key = os.environ.get("ALIO_KEY", "").strip()
+    if not key:
+        sys.exit("ALIO_KEY 환경변수가 비어 있습니다.")
+    seen, items, total, page = set(), [], None, 1
+    while True:
+        j = fetch_page(key, page)
+        if "result" not in j:
+            sys.exit(f"API 오류: {j.get('resultMsg') or j}")
+        total = j.get("totalCount", 0)
+        rows = j.get("result") or []
+        for x in rows:
+            sn = x.get("recrutPblntSn")
+            if sn in seen:          # 중복 공고 방지
+                continue
+            seen.add(sn)
+            if KEEP.search(x.get("ncsCdNmLst") or ""):
+                items.append(to_item(x))
+        if not rows or len(seen) >= total or page >= 30:
+            break
+        page += 1
+    if not items:
+        sys.exit("받은 공고가 0건이라 기존 데이터를 그대로 둡니다.")
+    add_ai(items)
+    # Claude가 공고문을 직접 읽고 확인한 내용(site/cv.json)이 있으면 붙임
+    try:
+        with open(os.path.join(os.path.dirname(OUT), "cv.json"), encoding="utf-8") as f:
+            cv = json.load(f)
+        for it in items:
+            if str(it["id"]) in cv:
+                it["cv"] = cv[str(it["id"])]
+    except FileNotFoundError:
+        pass
+    for it in items:
+        it.pop("_raw", None)
+    data = {"updated": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "total": total, "items": items}
+    with open(OUT, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"진행 중 {total}건 중 {len(items)}건 저장 → {OUT}")
+
+
+if __name__ == "__main__":
+    main()
