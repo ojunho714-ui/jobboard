@@ -205,6 +205,8 @@ textarea{min-height:96px;resize:none}
 .pv{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .th{position:relative;width:96px;height:96px;border-radius:10px;overflow:hidden;border:1px solid var(--line);padding:0;background:#eef2f8}
 .th img{width:100%;height:100%;object-fit:cover;display:block}
+.del{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid #e3c4c6;background:#fff;color:var(--red);font-weight:700;font-size:13px;margin-left:6px}
+.del.on{background:var(--red);color:#fff;border-color:var(--red)}
 .th .rm{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-weight:700}
 </style>
   <div class="qa" id="qa" hidden>
@@ -405,7 +407,8 @@ let myName='';try{myName=localStorage.getItem(NKEY)||''}catch(e){}
 const saveQ=()=>{try{localStorage.setItem(QKEY,JSON.stringify(qs));localStorage.setItem(NKEY,myName);return true}catch(e){return false}};
 const ft=t=>{const d=new Date(t);return `${d.getMonth()+1}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
 
-let pend=[];
+let pend=[],delArm='';
+const delB=k=>`<button type="button" class="del${delArm===k?' on':''}" data-del="${k}">${delArm===k?'한 번 더 누르면 삭제':'삭제'}</button>`;
 const okImg=u=>typeof u==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u);
 const imgs=a=>(a||[]).filter(okImg).length?`<div class="pv">${a.filter(okImg).map(u=>`<button type="button" class="th" data-img="1"><img src="${u}" alt="첨부 사진"></button>`).join('')}</div>`:'';
 const shrink=f=>new Promise(res=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const m=1000,k=Math.min(1,m/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.72))};im.onerror=()=>res(null);im.src=r.result};r.onerror=()=>res(null);r.readAsDataURL(f)});
@@ -418,7 +421,7 @@ function renderQ(){
   const sel=qs.find(q=>q.id===st.qsel);
   const nm=`<input class="in" type="text" maxlength="12" placeholder="이름 (선택)" aria-label="이름" value="${esc(myName)}">`;
   $('qd').innerHTML=st.qmode==='ask'?`<h3>질문하기</h3><form id="qf"><textarea maxlength="300" placeholder="궁금한 것을 적어 주세요" aria-label="질문 내용"></textarea><div class="phr"><label class="ph"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>사진 추가<input type="file" accept="image/*" multiple id="qimg" hidden></label><span class="hint" style="margin:0">최대 3장</span></div><div class="pv" id="pv"></div><div class="qf">${nm}<button type="button" class="sec" id="cancelAsk">취소</button><button type="submit" class="go">올리기</button></div></form><p class="hint">이름·전화번호 같은 개인정보나 얼굴이 나온 사진은 올리지 마세요. 누구나 볼 수 있습니다.</p>`
-   :sel?`<span class="tg ${sel.a.length?'hs':''}">${sel.a.length?'답변 '+sel.a.length+'개':'답변 대기'}</span><h3>${esc(sel.text)}</h3><small>${esc(sel.name||'익명')} · ${ft(sel.at)}</small>${imgs(sel.imgs)}${sel.a.map(a=>`<div class="ans"><b>${esc(a.name||'익명')}</b> <small>${ft(a.at)}</small><p>${esc(a.text)}</p>${imgs(a.imgs)}</div>`).join('')}<form id="af"><textarea maxlength="300" placeholder="답변을 적어 주세요" aria-label="답변 내용"></textarea><div class="phr"><label class="ph"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>사진 추가<input type="file" accept="image/*" multiple id="qimg" hidden></label><span class="hint" style="margin:0">최대 3장</span></div><div class="pv" id="pv"></div><div class="qf">${nm}<button type="submit" class="go">답변 달기</button></div></form>`
+   :sel?`<span class="tg ${sel.a.length?'hs':''}">${sel.a.length?'답변 '+sel.a.length+'개':'답변 대기'}</span><h3>${esc(sel.text)}</h3><small>${esc(sel.name||'익명')} · ${ft(sel.at)}</small> ${delB('q')}${imgs(sel.imgs)}${sel.a.map((a,i)=>`<div class="ans"><b>${esc(a.name||'익명')}</b> <small>${ft(a.at)}</small> ${delB('a'+i)}<p>${esc(a.text)}</p>${imgs(a.imgs)}</div>`).join('')}<form id="af"><textarea maxlength="300" placeholder="답변을 적어 주세요" aria-label="답변 내용"></textarea><div class="phr"><label class="ph"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>사진 추가<input type="file" accept="image/*" multiple id="qimg" hidden></label><span class="hint" style="margin:0">최대 3장</span></div><div class="pv" id="pv"></div><div class="qf">${nm}<button type="submit" class="go">답변 달기</button></div></form>`
    :'<p class="hint">왼쪽에서 질문을 누르세요.</p>';
 }
 
@@ -573,7 +576,9 @@ $('q').addEventListener('input',()=>{st.q=$('q').value;st.page=1;render()});
 $('sf').addEventListener('submit',e=>{e.preventDefault();closeAll()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll()});
 $('qd').addEventListener('change',async e=>{if(e.target.id!=='qimg')return;for(const f of [...e.target.files].slice(0,3-pend.length)){if(!/^image\//.test(f.type))continue;const u=await shrink(f);if(u&&okImg(u))pend.push(u)}e.target.value='';showPend()});
-$('qd').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.rmimg!==undefined){e.stopPropagation();pend.splice(+b.dataset.rmimg,1);showPend()}else if(b.dataset.img){e.stopPropagation();const src=b.querySelector('img').src;$('imgBig').src=src;$('imgOv').hidden=false}});
+$('qd').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.del){e.stopPropagation();const k=b.dataset.del;if(delArm!==k){delArm=k;renderQ();clearTimeout(window.__da);window.__da=setTimeout(()=>{delArm='';renderQ()},4000);return}
+    delArm='';const q=qs.find(x=>x.id===st.qsel);if(!q)return;if(k==='q'){qs=qs.filter(x=>x!==q);st.qsel=null}else q.a.splice(+k.slice(1),1);saveQ();render();return}if(b.dataset.rmimg!==undefined){e.stopPropagation();pend.splice(+b.dataset.rmimg,1);showPend()}else if(b.dataset.img){e.stopPropagation();const src=b.querySelector('img').src;$('imgBig').src=src;$('imgOv').hidden=false}});
 $('qd').addEventListener('submit',e=>{e.preventDefault();const f=e.target,ta=f.querySelector('textarea'),t=ta.value.trim(),nm=f.querySelector('input.in').value.trim().slice(0,12);if(!t&&!pend.length){ta.focus();return}const im=pend.slice();myName=nm;if(f.id==='qf'){const id=Math.max(0,...qs.map(q=>q.id))+1;qs.push({id,text:t.slice(0,300)||'(사진 질문)',name:nm||'익명',at:Date.now(),a:[],imgs:im});st.qsel=id;st.qmode='thread'}else{const q=qs.find(x=>x.id===st.qsel);if(!q)return;q.a.push({name:nm||'익명',text:t.slice(0,300),at:Date.now(),imgs:im})}pend=[];if(!saveQ()){for(const q of qs){q.imgs=[];for(const a of q.a)a.imgs=[]}saveQ();st.qwarn=1}render()});
 
 /* 60초 동안 아무도 안 만지면 첫 화면으로 (저장 키워드는 남김) */
