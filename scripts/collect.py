@@ -161,6 +161,24 @@ def hwpx_text(data):
     return "\n".join(txt)
 
 
+_OPENER = None
+
+
+def opener():
+    """브라우저처럼 사이트에 먼저 들어가 쿠키를 받은 뒤 첨부파일을 받음"""
+    global _OPENER
+    if _OPENER is None:
+        import http.cookiejar
+        _OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        _OPENER.addheaders = [("User-Agent", "Mozilla/5.0 (jobboard-collector)"),
+                              ("Referer", "https://opendata.alio.go.kr/new/odaApiMng/recrutInquiryList.do")]
+        try:
+            _OPENER.open("https://opendata.alio.go.kr/new/odaApiMng/recrutInquiryList.do", timeout=30).read()
+        except Exception as e:
+            print(f"첨부파일용 사이트 접속 실패: {e}")
+    return _OPENER
+
+
 def notice_doc(key, sn):
     """공고문(첨부 유형 A) 한 개를 받아 (글자, PDF바이트) 로 돌려줌. 실패하면 ("", None)"""
     try:
@@ -172,8 +190,11 @@ def notice_doc(key, sn):
         if not f or not f.get("url"):
             return "", None
         name = (f.get("atchFileNm") or "").lower()
-        with urllib.request.urlopen(f["url"], timeout=60) as r:
+        with opener().open(f["url"], timeout=60) as r:
             data = r.read(15_000_000)
+        if data[:1] == b"<" or data[:15].lower().startswith(b"<!doctype"):
+            print(f"공고문 대신 웹페이지가 옴 ({sn}): 첨부파일을 받을 수 없음")
+            return "", None
         if name.endswith(".pdf"):
             return "", data
         if name.endswith(".hwpx"):
@@ -288,9 +309,11 @@ def add_ai(items):
             it["ai"] = gemini(key, it, txt, pdf)
             new += 1
         except urllib.error.HTTPError as e:
-            print(f"Gemini 오류 {e.code} ({it['id']}): {e.read()[:200]!r}")
-            if e.code in (401, 403, 404):
-                break               # 키나 모델 이름 문제면 더 시도하지 않음
+            body = e.read()[:300]
+            print(f"Gemini 오류 {e.code} ({it['id']}): {body!r}")
+            if e.code in (401, 403, 404) or (e.code == 400 and b"API key" in body):
+                print("Gemini 키 또는 모델 이름 문제라 AI 정리를 멈춥니다. GEMINI_KEY Secret을 확인하세요.")
+                break
             if e.code == 429:
                 time.sleep(30)
         except Exception as e:

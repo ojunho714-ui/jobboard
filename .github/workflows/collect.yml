@@ -30,6 +30,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: 공고 받아 오기
         env:
+          PYTHONUNBUFFERED: "1"            # 로그가 바로바로 보이게
           ALIO_KEY: ${{ secrets.ALIO_KEY }}
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}        # 없으면 AI 정리만 건너뜀
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
