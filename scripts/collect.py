@@ -238,22 +238,33 @@ JSON으로만 답해: {"one":"한 줄 요약","req":["필수 자격요건"],"qua
 """
 
 
+PREV_ITEMS = []   # 직전 data.json 의 공고 (마감 공고를 이어 붙이는 데 씀)
+CLOSED_DAYS = int(os.environ.get("CLOSED_DAYS", "14"))  # 마감 탭에 남길 기간(일)
+
+
 def load_prev():
     """이전에 정리해 둔 결과를 다시 써서 같은 공고를 두 번 정리하지 않음"""
     prev = {}
     url = os.environ.get("SITE_URL", "").strip()
-    try:
-        if url:
+    olds = []
+    if url:   # 배포된 사이트의 직전 데이터
+        try:
             with urllib.request.urlopen(url, timeout=20) as r:
-                old = json.loads(r.read().decode("utf-8"))
-        else:
-            with open(OUT, encoding="utf-8") as f:
-                old = json.load(f)
+                olds.append(json.loads(r.read().decode("utf-8")))
+        except Exception as e:
+            print(f"배포된 이전 데이터를 못 불러옴(처음이면 정상): {e}")
+    try:      # 저장소에 들어 있는 data.json (처음 올린 자료)
+        with open(OUT, encoding="utf-8") as f:
+            olds.append(json.load(f))
+    except Exception:
+        pass
+    seen = {}
+    for old in olds:
         for it in old.get("items", []):
-            if it.get("ai"):
+            seen.setdefault(it.get("id"), it)
+            if it.get("ai") and it["id"] not in prev:
                 prev[it["id"]] = it["ai"]
-    except Exception as e:
-        print(f"이전 정리 결과를 못 불러옴(처음이면 정상): {e}")
+    PREV_ITEMS[:] = list(seen.values())
     return prev
 
 
@@ -347,6 +358,13 @@ def main():
     if not items:
         sys.exit("받은 공고가 0건이라 기존 데이터를 그대로 둡니다.")
     add_ai(items)
+    # 진행 중 목록에서 빠진 공고 중 최근 CLOSED_DAYS일 안에 마감된 것은 마감 탭에 남김
+    cut = (datetime.now(KST) - timedelta(days=CLOSED_DAYS)).strftime("%Y%m%d")
+    today = datetime.now(KST).strftime("%Y%m%d")
+    have = {it["id"] for it in items}
+    kept = [it for it in PREV_ITEMS if it.get("id") not in have and cut <= str(it.get("end", "")) < today]
+    items.extend(kept)
+    print(f"마감 공고 {len(kept)}건을 마감 탭에 남김 (최근 {CLOSED_DAYS}일)")
     # Claude가 공고문을 직접 읽고 확인한 내용(site/cv.json)이 있으면 붙임
     try:
         with open(os.path.join(os.path.dirname(OUT), "cv.json"), encoding="utf-8") as f:
