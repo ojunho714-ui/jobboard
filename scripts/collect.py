@@ -439,7 +439,27 @@ def main():
         page += 1
     if not items:
         sys.exit("받은 공고가 0건이라 기존 데이터를 그대로 둡니다.")
+        # 이전 공고 목록 확인
+    load_prev()
+    previous_ids = {str(it.get("id")) for it in PREV_ITEMS}
+
+    # 신규 공고만 추출
+    new_items = [
+        it for it in items
+        if str(it.get("id")) not in previous_ids
+    ]
+
+    # 기존 AI 공고 정리 기능 유지
     add_ai(items)
+
+    # 신규 공고 알림 발송
+    if previous_ids and new_items:
+        print(f"신규 공고 {len(new_items)}건 발견!")
+        send_new_job_notifications(new_items)
+    elif not previous_ids:
+        print("첫 실행이므로 알림을 건너뜁니다.")
+    else:
+        print("새로운 공고가 없습니다.")
     # 진행 중 목록에서 빠진 공고 중 최근 CLOSED_DAYS일 안에 마감된 것은 마감 탭에 남김
     cut = (datetime.now(KST) - timedelta(days=CLOSED_DAYS)).strftime("%Y%m%d")
     today = datetime.now(KST).strftime("%Y%m%d")
