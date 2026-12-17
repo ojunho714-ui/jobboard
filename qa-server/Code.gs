@@ -10,8 +10,33 @@ const SHEET = 'QA';
 const PHOTO_FOLDER = '취업지원부 게시판 사진';
 const MAX_TEXT = 300, MAX_NAME = 12, MAX_IMGS = 3, MAX_IMG_BYTES = 900 * 1024;
 
+/** 시트에 붙은 프로젝트면 그 시트, 따로 만든 프로젝트면 '취업지원부 질문답변' 시트를 만들어 씀 */
+function book_() {
+  let ss = null;
+  try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) {}
+  if (ss) return ss;
+  const p = PropertiesService.getScriptProperties();
+  const id = p.getProperty('SHEET_ID');
+  if (id) { try { return SpreadsheetApp.openById(id); } catch (e) {} }
+  ss = SpreadsheetApp.create('취업지원부 질문답변');
+  p.setProperty('SHEET_ID', ss.getId());
+  return ss;
+}
+
+/** 처음 한 번 실행해서 권한을 허용하고 시트를 만듦 (편집기에서 이 함수를 골라 실행) */
+function setup() {
+  const s = sheet_();
+  savePhotoFolder_();
+  Logger.log('준비 완료: ' + s.getParent().getUrl());
+}
+
+function savePhotoFolder_() {
+  const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
+}
+
 function sheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = book_();
   let s = ss.getSheetByName(SHEET);
   if (!s) {
     s = ss.insertSheet(SHEET);
@@ -81,9 +106,7 @@ function savePhoto_(u) {
   if (!m) return null;
   const bytes = Utilities.base64Decode(m[1]);
   if (bytes.length > MAX_IMG_BYTES) return null;
-  const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
-  const folder = it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
-  const f = folder.createFile(Utilities.newBlob(bytes, 'image/jpeg', 'qa-' + Date.now() + '.jpg'));
+  const f = savePhotoFolder_().createFile(Utilities.newBlob(bytes, 'image/jpeg', 'qa-' + Date.now() + '.jpg'));
   f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
   return 'https://drive.google.com/thumbnail?id=' + f.getId() + '&sz=w1000';
 }
