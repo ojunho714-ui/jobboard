@@ -33,7 +33,7 @@ jobs:
           PYTHONUNBUFFERED: "1"            # 로그가 바로바로 보이게
           ALIO_KEY: ${{ secrets.ALIO_KEY }}
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}        # 없으면 AI 정리만 건너뜀
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-flash-latest' }}
           SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data.json
         run: python scripts/collect.py
       - uses: actions/configure-pages@v5

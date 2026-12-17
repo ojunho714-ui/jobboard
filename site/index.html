@@ -210,7 +210,7 @@ textarea{min-height:96px;resize:none}
 .th .rm{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-weight:700}
 </style>
   <div class="qa" id="qa" hidden>
-    <div class="qbox"><div class="qh"><b>질문 <span id="qn"></span>개</b><button type="button" class="go" id="ask">+ 질문하기</button></div><div id="qlist"></div></div>
+    <div class="qbox"><div class="qh"><b>질문 <span id="qn"></span>개 <small id="qsync" style="font-weight:500;color:var(--sub);font-size:13px"></small></b><button type="button" class="go" id="ask">+ 질문하기</button></div><div id="qlist"></div></div>
     <div class="qbox qd" id="qd" aria-live="polite"></div>
   </div>
   <p class="note" id="dataNote">공고를 불러오는 중…</p>
@@ -311,6 +311,7 @@ dl.info dt{font-weight:700;color:var(--sub)}dl.info dd{margin:0;font-weight:500}
   <div class="sfoot"><button type="button" class="sec" id="specClr">모두 지우기</button><button type="button" class="go" id="specDone">저장하고 공고 보기</button></div>
 </div></div>
 
+<script src="config.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 {
@@ -333,7 +334,7 @@ const toJobs=(ncs,t)=>{const o=[];for(const n of ncs){if(n==='전기.전자')o.p
 const eduS=e=>[...new Set(e.map(x=>/고졸|학력무관|중졸/.test(x)?'고졸 가능':/대졸/.test(x)?'대졸':'대학원'))];
 const fixUrl=u=>{u=(u||'').trim();if(/^https?:\/\//.test(u))return u;if(/^[\w-]+(\.[\w-]+)+/.test(u))return 'https://'+u;return ''};
 let data=[],UPDATED='';
-const build=r=>{const ncs=sp(r.ncs),edu=sp(r.edu);return{id:r.id,org:r.org,code:r.code||'',title:r.title,start:ymd(r.start),end:ymd(r.end),eduRaw:edu,edu:eduS(edu),hire:sp(r.hire),ncs,jobs:toJobs(ncs,r.title),region:r.region,kind:r.kind,n:r.n,url:fixUrl(r.url),gTags:r.gTags||[],certs:r.certs||[],pts:r.pts||[],cp:r.cp||[],ai:r.ai||null,cv:r.cv||null}};
+const build=r=>{const ncs=sp(r.ncs),edu=sp(r.edu);return{id:r.id,org:r.org,code:r.code||'',title:r.title,start:ymd(r.start),end:ymd(r.end),eduRaw:edu,edu:eduS(edu),hire:sp(r.hire),ncs,jobs:toJobs(ncs,r.title),region:r.region,kind:r.kind,n:r.n,url:fixUrl(r.url),gTags:r.gTags||[],certs:r.certs||[],pts:r.pts||[],cp:r.cp||[],ai:r.ai||null,cv:r.cv||null,reqRaw:r.reqRaw||''}};
 const GL={'보훈':'취업지원대상자(보훈)','장애인':'장애인','저소득':'저소득·기초생활','북한이탈':'북한이탈주민','다문화':'다문화가족','자립준비청년':'자립준비청년','지역인재':'지역인재·지역주민','자격증':'자격증 우대','한국사':'한국사 자격','경력':'관련 경력','고졸':'고졸(예정)자'};
 const SPECS=['고졸','자립준비청년','저소득','보훈','장애인','다문화','북한이탈','지역인재','경력'];
 const LIC1=['전기기능사','신재생에너지발전설비기능사(태양광)','설비보전기능사','승강기기능사','철도전기신호기능사','반도체장비유지보수기능사'];
@@ -404,21 +405,28 @@ let qs=[
 ];
 try{const r=JSON.parse(localStorage.getItem(QKEY)||'null');if(Array.isArray(r))qs=r}catch(e){}
 let myName='';try{myName=localStorage.getItem(NKEY)||''}catch(e){}
+/* 질문·답변 공용 저장소(구글 Apps Script). config.js 의 qaApi 가 있으면 모든 기기가 같이 봄 */
+const QA_API=(()=>{const u=(window.JB_CONFIG&&JB_CONFIG.qaApi)||'';return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)?u:''})();
+let qaState=QA_API?'loading':'local',qaBusy=false;
+if(QA_API)qs=[];
+async function qaCall(body){const r=await fetch(QA_API,body?{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)}:{cache:'no-store'});const j=await r.json();if(!j.ok)throw new Error(j.error||'fail');return j}
+async function loadQ(){if(!QA_API)return;try{const j=await qaCall();qs=(j.qs||[]).map(q=>({...q,a:q.a||[]}));qaState='ok'}catch(e){qaState='err'}if(st.status==='qna'&&st.qmode!=='ask')renderQ();$('cQ').textContent=qs.length}
 const saveQ=()=>{try{localStorage.setItem(QKEY,JSON.stringify(qs));localStorage.setItem(NKEY,myName);return true}catch(e){return false}};
 const ft=t=>{const d=new Date(t);return `${d.getMonth()+1}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
 
 let pend=[],delArm='';
 const delB=k=>`<button type="button" class="del${delArm===k?' on':''}" data-del="${k}">${delArm===k?'한 번 더 누르면 삭제':'삭제'}</button>`;
-const okImg=u=>typeof u==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u);
+const okImg=u=>typeof u==='string'&&(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u)||/^https:\/\/drive\.google\.com\/thumbnail\?id=[\w-]+&sz=w\d+$/.test(u));
 const imgs=a=>(a||[]).filter(okImg).length?`<div class="pv">${a.filter(okImg).map(u=>`<button type="button" class="th" data-img="1"><img src="${u}" alt="첨부 사진"></button>`).join('')}</div>`:'';
 const shrink=f=>new Promise(res=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const m=1000,k=Math.min(1,m/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.72))};im.onerror=()=>res(null);im.src=r.result};r.onerror=()=>res(null);r.readAsDataURL(f)});
 const showPend=()=>{const pv=$('pv');if(pv)pv.innerHTML=pend.map((u,i)=>`<span class="th"><img src="${u}" alt="올릴 사진 ${i+1}"><button type="button" class="rm" data-rmimg="${i}" aria-label="사진 ${i+1} 빼기">×</button></span>`).join('')};
+const alertQ=m=>{const h=document.createElement('p');h.className='hint';h.style.color='var(--red)';h.textContent=m;$('qd').prepend(h)};
 function renderQ(){
   const list=[...qs].sort((a,b)=>b.at-a.at);
-  if(!list.some(q=>q.id===st.qsel))st.qsel=list[0]?.id??null;
-  $('qn').textContent=list.length;if(st.qwarn){st.qwarn=0;setTimeout(()=>{const h=document.createElement('p');h.className='hint';h.textContent='저장 공간이 가득 차서 사진은 빼고 저장했어요.';$('qd').prepend(h)},0)}
-  $('qlist').innerHTML=list.map(q=>`<button type="button" class="qrow" data-q="${q.id}" aria-current="${q.id===st.qsel&&st.qmode!=='ask'}"><span class="q">Q</span><span><span class="t">${q.imgs&&q.imgs.length?'[사진] ':''}${esc(q.text)}</span><small>${esc(q.name||'익명')} · ${ft(q.at)}</small></span><span class="n ${q.a.length?'':'w'}">${q.a.length?'답변 '+q.a.length:'대기'}</span></button>`).join('')||'<p class="hint" style="padding:16px">아직 질문이 없습니다.</p>';
-  const sel=qs.find(q=>q.id===st.qsel);
+  if(!list.some(q=>String(q.id)===String(st.qsel)))st.qsel=list[0]?.id??null;
+  $('qn').textContent=list.length;$('qsync').textContent=QA_API?(qaState==='err'?'연결 안 됨 · 다시 시도 중':qaState==='loading'?'불러오는 중…':'모든 기기에서 같이 봐요'):'이 기기에만 저장돼요';if(st.qwarn){st.qwarn=0;setTimeout(()=>{const h=document.createElement('p');h.className='hint';h.textContent='저장 공간이 가득 차서 사진은 빼고 저장했어요.';$('qd').prepend(h)},0)}
+  $('qlist').innerHTML=list.map(q=>`<button type="button" class="qrow" data-q="${q.id}" aria-current="${String(q.id)===String(st.qsel)&&st.qmode!=='ask'}"><span class="q">Q</span><span><span class="t">${q.imgs&&q.imgs.length?'[사진] ':''}${esc(q.text)}</span><small>${esc(q.name||'익명')} · ${ft(q.at)}</small></span><span class="n ${q.a.length?'':'w'}">${q.a.length?'답변 '+q.a.length:'대기'}</span></button>`).join('')||'<p class="hint" style="padding:16px">아직 질문이 없습니다.</p>';
+  const sel=qs.find(q=>String(q.id)===String(st.qsel));
   const nm=`<input class="in" type="text" maxlength="12" placeholder="이름 (선택)" aria-label="이름" value="${esc(myName)}">`;
   $('qd').innerHTML=st.qmode==='ask'?`<h3>질문하기</h3><form id="qf"><textarea maxlength="300" placeholder="궁금한 것을 적어 주세요" aria-label="질문 내용"></textarea><div class="phr"><label class="ph"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>사진 추가<input type="file" accept="image/*" multiple id="qimg" hidden></label><span class="hint" style="margin:0">최대 3장</span></div><div class="pv" id="pv"></div><div class="qf">${nm}<button type="button" class="sec" id="cancelAsk">취소</button><button type="submit" class="go">올리기</button></div></form><p class="hint">이름·전화번호 같은 개인정보나 얼굴이 나온 사진은 올리지 마세요. 누구나 볼 수 있습니다.</p>`
    :sel?`<span class="tg ${sel.a.length?'hs':''}">${sel.a.length?'답변 '+sel.a.length+'개':'답변 대기'}</span><h3>${esc(sel.text)}</h3><small>${esc(sel.name||'익명')} · ${ft(sel.at)}</small> ${delB('q')}${imgs(sel.imgs)}${sel.a.map((a,i)=>`<div class="ans"><b>${esc(a.name||'익명')}</b> <small>${ft(a.at)}</small> ${delB('a'+i)}<p>${esc(a.text)}</p>${imgs(a.imgs)}</div>`).join('')}<form id="af"><textarea maxlength="300" placeholder="답변을 적어 주세요" aria-label="답변 내용"></textarea><div class="phr"><label class="ph"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>사진 추가<input type="file" accept="image/*" multiple id="qimg" hidden></label><span class="hint" style="margin:0">최대 3장</span></div><div class="pv" id="pv"></div><div class="qf">${nm}<button type="submit" class="go">답변 달기</button></div></form>`
@@ -459,14 +467,14 @@ function gbox(p){
   const m=myMatch(p);
   return `<div class="gbox"><h3>서류 가점·우대 ${hasSpec()?`<small style="color:#0b7a46">내가 받을 수 있는 것 ${m.length}개</small>`:`<button type="button" id="specB2">내 스펙 넣기</button>`}</h3><div class="gt">${p.gTags.map(t=>`<span class="${spec.tags.includes(t)?'on':''}">${esc(GL[t]||t)}</span>`).join('')}${p.certs.map(c=>`<span class="${m.includes(c)?'on':''}">${esc(c)}</span>`).join('')}</div>${p.pts.length?`<ul>${p.pts.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>`:''}<p class="warn">공고 요약에서 뽑은 내용이에요. 정확한 점수와 증빙 서류는 원문 공고문에서 꼭 확인하세요.</p></div>`;
 }
-function rbox(p){const r=(p.cv&&p.cv.req)||(p.ai&&p.ai.req)||[];if(!r.length)return '';
+function rbox(p){const r=(p.cv&&p.cv.req)||(p.ai&&p.ai.req&&p.ai.req.length&&p.ai.req)||[];if(!r.length){if(!p.reqRaw)return '';return `<div class="gbox" style="background:#f4f7fc;border-color:#d5def0"><h3>필수 자격요건 <span class="tg">공고 요약 원문</span></h3><p style="margin:0;font-size:15px">${esc(p.reqRaw)}${p.reqRaw.length>=220?'…':''}</p></div>`}
   return `<div class="gbox" style="background:#f4f7fc;border-color:#d5def0"><h3>필수 자격요건</h3><ul style="color:var(--ink)">${r.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`}
 function cbox(p){
   const rows=certRows(p),cv=p.cv&&!p.cv.unread?p.cv:null;
   const src=cv?'<span class="tg me">Claude가 공고문 확인 · 12.15</span>':p.ai&&p.ai.certs?'<span class="tg gp">Gemini 정리</span>':'<span class="tg">요약 글에서 찾음</span>';
   if(p.cv&&p.cv.unread&&!rows.length)return `<div class="cbox"><h3>자격증 가점</h3><p class="hint" style="margin:0">첨부 공고문을 자동으로 읽지 못했어요(그림 파일 등). 원문 공고문에서 확인해 주세요.</p></div>`;
   if(cv&&!rows.length)return `<div class="cbox"><h3>자격증 가점 ${src}</h3><p style="margin:0;font-weight:700">${esc(cv.none||'자격증 가점 없음')}</p>${cv.rule?`<p class="warn"><b>규칙</b> ${esc(cv.rule)}</p>`:''}</div>`;
-  if(!rows.length&&!(p.ai&&p.ai.certMax))return '';
+  if(!rows.length&&!(p.ai&&p.ai.certMax))return `<div class="cbox"><h3>자격증 가점 ${src}</h3><p style="margin:0;font-weight:700">${p.ai?'공고문에 자격증 가점이 적혀 있지 않아요.':'공고 요약에는 자격증 가점 내용이 없어요.'}</p><p class="warn">${p.ai?'':'AI가 첨부 공고문을 읽어 정리하면 이 칸이 채워져요(30분마다 조금씩). '}${p.gTags.includes('자격증')?'우대 대상에 "자격증"이 있으니 ':''}정확한 내용은 원문 공고문에서 확인하세요.</p></div>`;
   const mx=cv&&cv.max?cv.max:p.ai&&p.ai.certMax?p.ai.certMax:(best(rows)?`가장 큰 항목 ${best(rows).v}${best(rows).u}`:'점수 미기재');
   const mine=rows.filter(r=>r.j[0]!=='n'),mb=best(mine);
   const J={y:'<span class="y">✔ 해당</span>',u:'<span class="u">△ 상위 자격</span>',n:'<span class="n">–</span>'};
@@ -551,7 +559,7 @@ document.body.addEventListener('click',e=>{
   if(b.id==='specClr'){spec=blank();st.mine=false;renderSpec();render();return}
   if(b.id==='specDone'){spec.hist=+$('sHist').value;spec.comp=+$('sComp').value;spec.toeic=Math.min(990,Math.max(0,+$('sToeic').value||0));spec.ts=+$('sTs').value;spec.certs=$('certIn').value.split(',').map(x=>x.trim()).filter(Boolean).slice(0,10);if(hasSpec())st.mine=true;$('spOv').hidden=true;st.page=1;render();return}
   if(b.id==='mineB'){st.mine=!st.mine;st.page=1;render();return}
-  if(d.s){st.status=d.s;st.page=1}
+  if(d.s){st.status=d.s;st.page=1;if(d.s==='qna')loadQ()}
   else if(d.quick){if(d.quick==='all'){const s=st.status,so=st.sort;st=init();st.status=s;st.sort=so}else{st[d.quick]=st[d.quick]===d.v?'전체':d.v}st.page=1}
   else if(b.id==='sortB'){st.sort=st.sort==='latest'?'deadline':'latest';st.page=1}
   else if(b.id==='moreB'||b.id==='openS'){$('srOv').hidden=false;$('q').value=st.q;$('q').focus();return}
@@ -561,7 +569,7 @@ document.body.addEventListener('click',e=>{
   else if(d.del){saved=saved.filter(x=>x!==d.del);persist()}
   else if(d.sug){st.q=d.sug;$('q').value=d.sug;st.page=1}
   else if(d.org){const s=st.status;st=init();st.status='open';st.org=d.org;$('board').scrollIntoView({behavior:'smooth'})}
-  else if(d.q){st.qsel=+d.q;st.qmode='thread';pend=[]}
+  else if(d.q){st.qsel=d.q;st.qmode='thread';pend=[]}
   else if(b.id==='ask'){st.qmode='ask';pend=[]}
   else if(b.id==='cancelAsk'){st.qmode='thread'}
   else if(b.id==='goQ'||b.id==='goQ2'){st.status='qna';$('board').scrollIntoView({behavior:'smooth'})}
@@ -578,8 +586,11 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll()});
 $('qd').addEventListener('change',async e=>{if(e.target.id!=='qimg')return;for(const f of [...e.target.files].slice(0,3-pend.length)){if(!/^image\//.test(f.type))continue;const u=await shrink(f);if(u&&okImg(u))pend.push(u)}e.target.value='';showPend()});
 $('qd').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.del){e.stopPropagation();const k=b.dataset.del;if(delArm!==k){delArm=k;renderQ();clearTimeout(window.__da);window.__da=setTimeout(()=>{delArm='';renderQ()},4000);return}
-    delArm='';const q=qs.find(x=>x.id===st.qsel);if(!q)return;if(k==='q'){qs=qs.filter(x=>x!==q);st.qsel=null}else q.a.splice(+k.slice(1),1);saveQ();render();return}if(b.dataset.rmimg!==undefined){e.stopPropagation();pend.splice(+b.dataset.rmimg,1);showPend()}else if(b.dataset.img){e.stopPropagation();const src=b.querySelector('img').src;$('imgBig').src=src;$('imgOv').hidden=false}});
-$('qd').addEventListener('submit',e=>{e.preventDefault();const f=e.target,ta=f.querySelector('textarea'),t=ta.value.trim(),nm=f.querySelector('input.in').value.trim().slice(0,12);if(!t&&!pend.length){ta.focus();return}const im=pend.slice();myName=nm;if(f.id==='qf'){const id=Math.max(0,...qs.map(q=>q.id))+1;qs.push({id,text:t.slice(0,300)||'(사진 질문)',name:nm||'익명',at:Date.now(),a:[],imgs:im});st.qsel=id;st.qmode='thread'}else{const q=qs.find(x=>x.id===st.qsel);if(!q)return;q.a.push({name:nm||'익명',text:t.slice(0,300),at:Date.now(),imgs:im})}pend=[];if(!saveQ()){for(const q of qs){q.imgs=[];for(const a of q.a)a.imgs=[]}saveQ();st.qwarn=1}render()});
+    delArm='';const q=qs.find(x=>String(x.id)===String(st.qsel));if(!q)return;if(QA_API){const id=k==='q'?q.id:(q.a[+k.slice(1)]||{}).id;if(!id||qaBusy)return;qaBusy=true;qaCall({op:'del',id}).then(()=>{if(k==='q')st.qsel=null;return loadQ()}).catch(()=>alertQ('삭제하지 못했어요. 잠시 후 다시 눌러 주세요.')).finally(()=>{qaBusy=false});return}if(k==='q'){qs=qs.filter(x=>x!==q);st.qsel=null}else q.a.splice(+k.slice(1),1);saveQ();render();return}if(b.dataset.rmimg!==undefined){e.stopPropagation();pend.splice(+b.dataset.rmimg,1);showPend()}else if(b.dataset.img){e.stopPropagation();const src=b.querySelector('img').src;$('imgBig').src=src;$('imgOv').hidden=false}});
+$('qd').addEventListener('submit',e=>{e.preventDefault();const f=e.target,ta=f.querySelector('textarea'),t=ta.value.trim(),nm=f.querySelector('input.in').value.trim().slice(0,12);if(!t&&!pend.length){ta.focus();return}const im=pend.slice();myName=nm;try{localStorage.setItem(NKEY,myName)}catch(e){}
+  if(QA_API){if(qaBusy)return;qaBusy=true;const btn=f.querySelector('button[type=submit]');btn.disabled=true;btn.textContent='올리는 중…';
+    qaCall({op:'add',parent:f.id==='af'?String(st.qsel):'',name:nm||'익명',text:t.slice(0,300),imgs:im}).then(j=>{pend=[];if(f.id==='qf'){st.qsel=j.id;st.qmode='thread'}return loadQ()}).then(()=>render()).catch(()=>{btn.disabled=false;btn.textContent='다시 올리기';alertQ('올리지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.')}).finally(()=>{qaBusy=false});return}
+  if(f.id==='qf'){const id=Math.max(0,...qs.map(q=>q.id))+1;qs.push({id,text:t.slice(0,300)||'(사진 질문)',name:nm||'익명',at:Date.now(),a:[],imgs:im});st.qsel=id;st.qmode='thread'}else{const q=qs.find(x=>String(x.id)===String(st.qsel));if(!q)return;q.a.push({name:nm||'익명',text:t.slice(0,300),at:Date.now(),imgs:im})}pend=[];if(!saveQ()){for(const q of qs){q.imgs=[];for(const a of q.a)a.imgs=[]}saveQ();st.qwarn=1}render()});
 
 /* 60초 동안 아무도 안 만지면 첫 화면으로 (저장 키워드는 남김) */
 let idle;const arm=()=>{clearTimeout(idle);idle=setTimeout(()=>{closeAll();spec=blank();st=init();$('q').value='';render();window.scrollTo(0,0)},60000)};
@@ -600,11 +611,11 @@ function extras(){
 async function load(){
   try{const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});const j=await r.json();
     if(j.updated===UPDATED)return;UPDATED=j.updated;data=j.items.map(build);
-    $('dataNote').textContent=`청년일자리 채용정보 API · 최근 갱신 ${j.updated}. 질문·답변은 이 기기에만 저장됩니다.`;
+    $('dataNote').textContent=`청년일자리 채용정보 API · 최근 갱신 ${j.updated}. ${QA_API?'질문·답변은 모든 기기에서 같이 봐요.':'질문·답변은 이 기기에만 저장됩니다.'}`;
     render();extras();
   }catch(e){if(!data.length)$('dataNote').textContent='공고를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.'}
 }
-render();load();setInterval(load,10*60000);
+render();load();setInterval(load,10*60000);loadQ();setInterval(()=>{if(!document.hidden&&!(st.status==='qna'&&st.qmode==='ask'))loadQ()},60000);
 fetch('logos/index.json').then(r=>r.ok?r.json():[]).then(a=>{if(Array.isArray(a)&&a.length){LOGOS=new Set(a.map(String));render();extras()}}).catch(()=>{});
 }
 </script>

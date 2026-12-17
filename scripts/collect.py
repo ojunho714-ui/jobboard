@@ -105,6 +105,7 @@ def to_item(x):
         "url": clean(x.get("srcUrl"))[:200], "replace": x.get("replmprYn") == "Y",
         "gTags": tags, "certs": certs, "pts": pts,
         "cp": cert_points(clean(x.get("prefCn")) + " " + clean(x.get("aplyQlfcCn"))),
+        "reqRaw": clean(x.get("aplyQlfcCn"))[:220],
         "_raw": {k: clean(x.get(k))[:1500] for k in
                  ("aplyQlfcCn", "prefCondCn", "prefCn", "scrnprcdrMthdExpln", "disqlfcRsn")},
     }
@@ -217,7 +218,7 @@ def notice_doc(key, sn):
 
 
 # ---------------- Gemini로 공고 정리 (GEMINI_KEY가 있을 때만) ----------------
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "") or "gemini-flash-latest"
 MAX_AI = int(os.environ.get("MAX_AI", "40"))      # 한 번 실행에 새로 정리할 최대 공고 수
 AI_GAP = float(os.environ.get("AI_GAP", "6"))     # 호출 간격(초). 무료 한도에 맞춰 천천히
 AI_KEYS = ("one", "qual", "more", "docs", "steps", "check")
