@@ -31,18 +31,34 @@ def clean(s):
 
 
 def fetch_page(key, page):
-    q = urllib.parse.urlencode({"serviceKey": key, "pageNo": page, "numOfRows": 100,
-                                "ongoingYn": "Y", "resultType": "json"})
-    req = urllib.request.Request(f"{API}?{q}", method="POST",
-                                 headers={"User-Agent": "jobboard-collector/1.0"})
-    for attempt in range(3):
+    q = urllib.parse.urlencode({
+        "serviceKey": key,
+        "pageNo": page,
+        "numOfRows": 100,
+        "ongoingYn": "Y",
+        "resultType": "json"
+    })
+
+    req = urllib.request.Request(
+        f"{API}?{q}",
+        method="POST",
+        headers={"User-Agent": "jobboard-collector/1.0"}
+    )
+
+    for attempt in range(4):
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 return json.loads(r.read().decode("utf-8"))
-        except Exception as e:  # 네트워크 오류는 두 번 더 시도
-            if attempt == 2:
+
+        except Exception as e:
+            if attempt == 3:
+                print(f"채용공고 API 연결 최종 실패: {e}")
                 raise
-            time.sleep(3)
+
+            wait = 3 * (2 ** attempt)
+            print(f"API 연결 실패 ({attempt + 1}/4): {e}")
+            print(f"{wait}초 후 다시 시도합니다.")
+            time.sleep(wait)
 
 
 def gajeom(x):
