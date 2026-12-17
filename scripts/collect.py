@@ -219,6 +219,9 @@ def notice_doc(key, sn):
 
 # ---------------- Gemini로 공고 정리 (GEMINI_KEY가 있을 때만) ----------------
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "") or "gemini-flash-latest"
+# 붐빌 때(503)나 응답이 늦을 때 차례로 바꿔 써 볼 모델
+GEMINI_FALLBACK = [m for m in [GEMINI_MODEL, "gemini-flash-lite-latest", "gemini-3.5-flash-lite"] if m]
+AI_BUDGET = float(os.environ.get("AI_BUDGET", "420"))   # 한 번 실행에서 AI 정리에 쓸 최대 시간(초)
 MAX_AI = int(os.environ.get("MAX_AI", "40"))      # 한 번 실행에 새로 정리할 최대 공고 수
 AI_GAP = float(os.environ.get("AI_GAP", "6"))     # 호출 간격(초). 무료 한도에 맞춰 천천히
 AI_KEYS = ("one", "qual", "more", "docs", "steps", "check")
@@ -270,6 +273,20 @@ def load_prev():
 
 
 def gemini(key, item, doc_text="", pdf=None):
+    last = None
+    for model in GEMINI_FALLBACK:
+        try:
+            return gemini_one(key, item, doc_text, pdf, model)
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 500, 503):
+                last = e; continue          # 붐빔 → 다음 모델
+            raise
+        except (TimeoutError, OSError) as e:
+            last = e; continue              # 시간 초과 → 다음 모델
+    raise last
+
+
+def gemini_one(key, item, doc_text, pdf, model):
     info = {"기관": item["org"], "제목": item["title"], "접수": f'{item["start"]}~{item["end"]}',
             "학력": item["edu"], "고용형태": item["hire"], "직무분야": item["ncs"], "근무지": item["region"],
             "채용구분": item["kind"], "인원": item["n"], **item["_raw"]}
@@ -282,10 +299,10 @@ def gemini(key, item, doc_text="", pdf=None):
     body = {"contents": [{"parts": parts}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}
     req = urllib.request.Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         data=json.dumps(body).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "x-goog-api-key": key})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=75) as r:
         j = json.loads(r.read().decode("utf-8"))
     t = j["candidates"][0]["content"]["parts"][0]["text"]
     m = re.search(r"\{[\s\S]*\}", t)
@@ -315,7 +332,11 @@ def add_ai(items):
         print("GEMINI_KEY가 없어 새 공고 AI 정리는 건너뜀")
         return
     todo = sorted([it for it in items if "ai" not in it], key=lambda it: it["end"])[:MAX_AI]
+    t0 = time.time()
     for it in todo:   # 마감 가까운 공고부터
+        if time.time() - t0 > AI_BUDGET:
+            print(f"AI 정리 시간({AI_BUDGET:.0f}초)을 다 써서 나머지는 다음 실행 때 이어서 합니다")
+            break
         try:
             txt, pdf = notice_doc(os.environ.get("ALIO_KEY", "").strip(), it["id"])
             it["ai"] = gemini(key, it, txt, pdf)
