@@ -371,6 +371,50 @@ def add_ai(items):
     left = sum(1 for it in items if "ai" not in it)
     print(f"AI 정리: 재사용 {done}건, 새로 {new}건, 남은 {left}건(다음 실행 때 이어서)")
 
+# ---------------- Firebase 푸시 알림 ----------------
+def send_new_job_notifications(new_items):
+    import firebase_admin
+    from firebase_admin import credentials, firestore, messaging
+
+    service_account = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
+
+    if not service_account:
+        print("Firebase 인증 정보가 없어 알림을 건너뜁니다.")
+        return
+
+    try:
+        service_account_info = json.loads(service_account)
+
+        if not firebase_admin._apps:
+            cred = credentials.Certificate(service_account_info)
+            firebase_admin.initialize_app(cred)
+
+        db = firestore.client()
+        users = db.collection("users").stream()
+
+        tokens = []
+        for user in users:
+            token = user.to_dict().get("fcmToken")
+            if token:
+                tokens.append(token)
+
+        if not tokens:
+            print("알림을 받을 사용자가 없습니다.")
+            return
+
+        for item in new_items:
+            message = messaging.MulticastMessage(
+                notification=messaging.Notification(
+                    title="새로운 채용공고",
+                    body=f'{item["org"]} - {item["title"]}'
+                ),
+                tokens=tokens
+            )
+            result = messaging.send_each_for_multicast(message)
+            print(f'알림 발송: {item["title"]} / 성공 {result.success_count}건')
+
+    except Exception as e:
+        print(f"Firebase 알림 발송 실패: {e}")
 
 def main():
     key = os.environ.get("ALIO_KEY", "").strip()
