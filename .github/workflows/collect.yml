@@ -37,6 +37,8 @@ jobs:
           SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data.json
         run: python scripts/collect.py
       - uses: actions/configure-pages@v5
+      - name: Firebase 서비스 워커 복사
+        run: cp firebase-messaging-sw.js site/firebase-messaging-sw.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
