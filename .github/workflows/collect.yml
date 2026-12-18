@@ -2,8 +2,13 @@ name: 공고 수집 + 사이트 배포
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # 30분마다 (GitHub 사정에 따라 몇 분 늦어질 수 있음)
-  workflow_dispatch:          # Actions 탭에서 "Run workflow"로 바로 실행
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_notification:
+        description: "테스트 알림 보내기"
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -29,7 +34,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - name: 공고 받아 오기
-        env:
+        env: FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           PYTHONUNBUFFERED: "1"            # 로그가 바로바로 보이게
           ALIO_KEY: ${{ secrets.ALIO_KEY }}
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}        # 없으면 AI 정리만 건너뜀
